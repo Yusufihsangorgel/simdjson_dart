@@ -18,10 +18,14 @@
 #   installed but never reporting back, or with adb install never returning.
 # - The simulator log reader error of flutter/flutter#181771. The app started
 #   before the log stream was ready and its VM service URL was missed.
+# - The Dart Development Service did not start. The load failure reads
+#   Failed to load "<path>": Failed to start Dart Development Service. Seen
+#   with Flutter 3.50.0 on the Android API 36 emulator after the APK was
+#   installed, on a first attempt and on a retry.
 #
 # A failing test, a build error or a compile error never matches. Each one
-# fails with its own message and not with these two. The exit status is that
-# of the last attempt.
+# fails with its own message and not with these three. The exit status is
+# that of the last attempt.
 #
 # With --android-app the device is an Android device and ID is the
 # application ID of the app. Flutter runs adb install with no time limit.
@@ -90,6 +94,8 @@ esac
 
 load_timeout='TimeoutException after 0:12:00.000000: Test timed out after 12 minutes'
 log_reader='Error waiting for a debug connection: The log reader failed unexpectedly'
+# The end of the path and the message, as the load failure line has them.
+dds_start='.dart": Failed to start Dart Development Service'
 apk=build/app/outputs/flutter-apk/app-debug.apk
 install_limit=${DEVICE_TEST_INSTALL_LIMIT:-120}
 adb_limit=${DEVICE_TEST_ADB_LIMIT:-30}
@@ -103,6 +109,8 @@ started_no_test() {
     echo 'the app never reported its VM service URL'
   elif grep -qF "$load_timeout" "$1"; then
     echo 'the suite did not load within 12 minutes'
+  elif grep -qF "$dds_start" "$1"; then
+    echo 'the Dart Development Service did not start'
   else
     return 1
   fi

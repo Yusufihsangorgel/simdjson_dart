@@ -162,11 +162,13 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.key }}
 
-      # The template signs release builds with the debug key.
+      # The template signs release builds with the debug key. retry_network.sh
+      # runs the build again when a download fails, for example when a Maven
+      # repository answers 429 Too Many Requests.
       - name: Build the release APK
         if: matrix.target == 'android'
         working-directory: ${{ runner.temp }}/compat_app
-        run: flutter build apk --release
+        run: sh "$GITHUB_WORKSPACE/tool/ci/retry_network.sh" flutter build apk --release
 
       # Saved only from main and only when the restore missed. Two rows with
       # one template can both miss. The second save then logs a warning and
@@ -240,10 +242,13 @@ jobs:
           key: ${{ steps.gradle-key.outputs.key }}
 
       # Gradle, the NDK and the build hook run here and not while the emulator
-      # waits. A build failure then shows up as its own step.
+      # waits. A build failure then shows up as its own step. A failed download
+      # is retried as in the compat job.
       - name: Build the x86_64 debug APK
         working-directory: ${{ runner.temp }}/compat_app
-        run: flutter build apk --debug --target-platform android-x64
+        run: >-
+          sh "$GITHUB_WORKSPACE/tool/ci/retry_network.sh"
+          flutter build apk --debug --target-platform android-x64
 
       - name: Enable KVM
         run: |
