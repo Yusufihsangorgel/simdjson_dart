@@ -11,6 +11,11 @@
 # attempt and 120 seconds before the third. RETRY_NETWORK_DELAY overrides the
 # first wait in seconds and the second is twice that.
 #
+# Waiting does not help while a repository keeps refusing the runner. Maven
+# Central has answered 429 through all three attempts, also for files asked
+# from the plugin portal, which redirects there. maven-mirror.init.gradle
+# therefore sends Gradle to a Maven Central mirror first.
+#
 # A failure without one of the messages below, such as a compile error, is
 # returned at once. The exit status is that of the last attempt.
 

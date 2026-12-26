@@ -1,0 +1,78 @@
+// Sends Maven Central downloads to a mirror first.
+//
+// Maven Central can refuse a CI runner with 429 Too Many Requests for longer
+// than retry_network.sh waits. The Android jobs in flutter-compat.yaml copy
+// this file to ~/.gradle/init.d, so Gradle applies it to every build,
+// including the flutter_tools build that the app includes.
+//
+// The mirror is a copy of Maven Central that Google hosts. It is not an
+// officially supported Google product.
+// https://storage-download.googleapis.com/maven-central/index.html
+//
+// A repository that points at Maven Central is switched to the mirror, and
+// Maven Central is added after it. An artifact the mirror does not have is
+// still fetched from Maven Central. Other repositories keep their order.
+
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def central = 'https://repo.maven.apache.org/maven2/'
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+
+// Gradle can stop at a repository that fails with network or server errors
+// instead of asking the next one. Gradle 9.3 added a property that lets it go
+// on. Older releases, such as 8.14 and 9.1, do not have it.
+def allowNext = { repository ->
+    if (repository.hasProperty('allowInsecureContinueWhenDisabled')) {
+        repository.allowInsecureContinueWhenDisabled.set(true)
+    }
+}
+
+def useMirror = { repository ->
+    repository.url = mirror
+    // For a POM the mirror has and a JAR it has not copied yet.
+    repository.artifactUrls(central)
+    allowNext(repository)
+}
+
+def preferMirror = { RepositoryHandler repositories ->
+    repositories.all { repository ->
+        // The name check skips the repository that is added below.
+        if (!(repository instanceof MavenArtifactRepository) ||
+                repository.name.startsWith('MavenCentralFallback') ||
+                !(repository.url?.host in centralHosts)) {
+            return
+        }
+        useMirror(repository)
+        repositories.maven {
+            name = 'MavenCentralFallback'
+            url = central
+            allowNext(delegate)
+        }
+    }
+}
+
+// These listeners are in place before a script declares any repository.
+gradle.beforeSettings { settings ->
+    preferMirror(settings.pluginManagement.repositories)
+    preferMirror(settings.buildscript.repositories)
+    preferMirror(settings.dependencyResolutionManagement.repositories)
+}
+
+// A build without pluginManagement repositories, such as flutter_tools, uses
+// the Gradle plugin portal. The portal redirects to Maven Central for what it
+// does not host. Name the mirror first and keep the portal behind it.
+gradle.settingsEvaluated { settings ->
+    def repositories = settings.pluginManagement.repositories
+    if (repositories.isEmpty()) {
+        repositories.maven { useMirror(delegate) }
+        repositories.gradlePluginPortal()
+    }
+}
+
+// Covers the buildscript block of each project, such as the one in
+// integration_test, and the project repositories. Nothing is added to a
+// project that does not declare Maven Central, so a build that forbids
+// project repositories still works.
+gradle.beforeProject { project ->
+    preferMirror(project.buildscript.repositories)
+    preferMirror(project.repositories)
+}

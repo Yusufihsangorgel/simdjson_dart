@@ -141,15 +141,22 @@ jobs:
 
       # Gradle and its dependencies only. An NDK the runner lacks is still
       # downloaded on each run. The key hashes the Gradle, Android plugin and
-      # Kotlin versions that the Flutter template writes. Release lines with
-      # one template share an entry of about 1.2 GB. GitHub evicts an entry
-      # after a week without a restore.
+      # Kotlin versions that the Flutter template writes, the build script of
+      # integration_test, which names its own Android plugin version, and the
+      # mirror init script, because Gradle records what it resolved per
+      # repository. Release lines that agree on all of these share an entry of
+      # about 1.2 GB. GitHub evicts an entry after a week without a restore.
       - name: Key the Gradle cache
         id: gradle-key
         if: matrix.target == 'android'
         working-directory: ${{ runner.temp }}/compat_app/android
         run: |
-          hash=$(cat gradle/wrapper/gradle-wrapper.properties settings.gradle.kts | sha256sum | cut -c1-16)
+          # A missing input fails the step instead of giving a different key.
+          set -o pipefail
+          hash=$(cat gradle/wrapper/gradle-wrapper.properties settings.gradle.kts \
+            "$FLUTTER_ROOT/packages/integration_test/android/build.gradle.kts" \
+            "$GITHUB_WORKSPACE/tool/ci/maven-mirror.init.gradle" |
+            sha256sum | cut -c1-16)
           echo "key=gradle-$RUNNER_OS-$hash" >> "$GITHUB_OUTPUT"
 
       - name: Restore the Gradle cache
@@ -162,6 +169,16 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.key }}
 
+      # Gradle applies the scripts in ~/.gradle/init.d to every build. This one
+      # asks a Maven Central mirror first, because Maven Central can refuse a
+      # runner for longer than the retries below wait. The Gradle cache does not
+      # hold init.d.
+      - name: Use a Maven Central mirror
+        if: matrix.target == 'android'
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp "$GITHUB_WORKSPACE/tool/ci/maven-mirror.init.gradle" "$HOME/.gradle/init.d/"
+
       # The template signs release builds with the debug key. retry_network.sh
       # runs the build again when a download fails, for example when a Maven
       # repository answers 429 Too Many Requests.
@@ -171,7 +188,7 @@ jobs:
         run: sh "$GITHUB_WORKSPACE/tool/ci/retry_network.sh" flutter build apk --release
 
       # Saved only from main and only when the restore missed. Two rows with
-      # one template can both miss. The second save then logs a warning and
+      # one key can both miss. The second save then logs a warning and
       # the job still passes.
       - name: Save the Gradle cache
         if: >-
@@ -230,7 +247,12 @@ jobs:
         id: gradle-key
         working-directory: ${{ runner.temp }}/compat_app/android
         run: |
-          hash=$(cat gradle/wrapper/gradle-wrapper.properties settings.gradle.kts | sha256sum | cut -c1-16)
+          # A missing input fails the step instead of giving a different key.
+          set -o pipefail
+          hash=$(cat gradle/wrapper/gradle-wrapper.properties settings.gradle.kts \
+            "$FLUTTER_ROOT/packages/integration_test/android/build.gradle.kts" \
+            "$GITHUB_WORKSPACE/tool/ci/maven-mirror.init.gradle" |
+            sha256sum | cut -c1-16)
           echo "key=gradle-$RUNNER_OS-$hash" >> "$GITHUB_OUTPUT"
 
       - name: Restore the Gradle cache
@@ -240,6 +262,13 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.key }}
+
+      # As in the compat job. The device test runs Gradle too and picks up the
+      # same init script.
+      - name: Use a Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp "$GITHUB_WORKSPACE/tool/ci/maven-mirror.init.gradle" "$HOME/.gradle/init.d/"
 
       # Gradle, the NDK and the build hook run here and not while the emulator
       # waits. A build failure then shows up as its own step. A failed download
